@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Japanese Learning</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%E3%81%82%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="panyalearn%20data/ikan.css?v=35">
+<link rel="stylesheet" href="panyalearn%20data/profile.css?v=6">
+</head>
+
+<body>
+
+<div id="authView" class="wrap">
+<div class="auth panel">
+<div class="brand">日本語 <span>Japanese Learning</span></div>
+<p class="muted">Belajar bahasa Jepang dari kosakata hingga percakapan.</p>
+<div class="tabs">
+<button id="loginTab">Masuk</button>
+<button id="registerTab" class="secondary">Daftar</button>
+</div>
+<form id="authForm">
+<label>Email</label>
+<input id="email" type="email" required autocomplete="email">
+<label>Password</label>
+<input id="password" type="password" required minlength="6">
+<div id="nameField" class="hidden">
+<label>Nama tampilan</label>
+<input id="displayName">
+</div>
+<button id="authSubmit" style="width:100%;margin-top:15px">Masuk</button>
+</form>
+<div id="authMsg" class="status muted"></div>
+</div>
+</div>
+
+<div id="appView" class="hidden">
+<header class="wrap top">
+<div>
+<div class="brand">日本語 <span>Japanese Learning</span></div>
+<div id="welcome" class="muted small"></div>
+</div>
+<div style="display:flex;align-items:center;gap:8px">
+  <div class="online-wrap">
+    <button id="onlineBtn" type="button" class="secondary online-btn" title="Pengguna online">
+      <span class="online-dot"></span>
+      <span><b id="onlineCount">1</b> online</span>
+    </button>
+    <div id="onlineList" class="online-list hidden"></div>
+  </div>
+</div>
+</header>
+<main class="wrap layout">
+<aside class="panel nav" id="nav">
+<button data-page="home">🏠 Beranda</button>
+<button data-page="dictionary">📖 Kamus</button>
+<button data-page="kana">あ Hiragana &amp; Katakana</button>
+<button data-page="kanji">漢 Belajar Kanji</button>
+<button data-page="lessons">📚 Pelajaran</button>
+<button data-page="flashcards">📁 Flashcard</button>
+<button data-page="review">🔁 Review Flash</button>
+<button data-page="packages">📦 Paket</button>
+<button data-page="quiz">🎮 Minigame</button>
+<button data-page="ranking">🏆 Ranking</button>
+<button data-page="shun">🎬 Video Shun</button>
+<button data-page="saved">★ Favorit & Catatan</button>
+<button data-page="profile">👤 Profil</button>
+<button data-page="admin" id="adminNav" class="hidden">⚙️ Admin</button>
+</aside>
+<section id="page"></section>
+</main>
+</div>
+
+<div id="modal" class="modal hidden">
+<div class="modalbox">
+<div class="row">
+<h3 id="modalTitle"></h3>
+<button id="closeModal" class="ghost" type="button">✕</button>
+</div>
+<div id="modalBody"></div>
+</div>
+</div>
+
+<div id="maskot-box" onclick="Maskot.klikAcak()">
+  <div id="maskot-balon"></div>
+  <div id="maskot-karakter">🦊</div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="panyalearn%20data/js/core/core.js?v=20"></script>
+<script src="panyalearn%20data/js/core/i18n.js?v=8"></script>
+<script src="panyalearn%20data/js/core/home.js?v=16"></script>
+<script src="panyalearn%20data/js/kana/kanji-data.js?v=1"></script>
+<script src="panyalearn%20data/js/kana/kanji-vocab-data.js?v=1"></script>
+<script src="panyalearn%20data/js/kana/kana.js?v=17"></script>
+<script src="kosakata-jlpt.js?v=1"></script>
+<script src="panyalearn%20data/js/core/streak.js?v=10"></script>
+<script src="panyalearn%20data/js/lesson/lessons.js?v=9"></script>
+<script src="panyalearn%20data/js/vocabulary/vocabulary.js?v=8"></script>
+<script src="panyalearn%20data/js/vocabulary/dictionary.js?v=10"></script>
+<script src="panyalearn%20data/js/grammar/grammar.js?v=9"></script>
+<script src="panyalearn%20data/js/quiz/quiz.js?v=25"></script>
+<script src="panyalearn%20data/js/minigames/index.js?v=28"></script>
+<script src="panyalearn%20data/js/saved.js?v=9"></script>
+<script src="panyalearn%20data/js/core/admin.js?v=8"></script>
+<script src="panyalearn%20data/js/flash/flash.js?v=9"></script>
+<script src="panyalearn%20data/js/import.js?v=8"></script>
+<script src="panyalearn%20data/js/video/shun.js?v=10"></script>
+<script src="panyalearn%20data/js/maskot/maskot.js?v=6"></script>
+<script src="panyalearn%20data/js/core/tema.js?v=2"></script>
+<script src="panyalearn%20data/js/flash/review.js?v=10"></script>
+<script src="panyalearn%20data/js/flash/sesi.js?v=3"></script>
+<script src="panyalearn%20data/js/flash/paket.js?v=8"></script>
+<script src="panyalearn%20data/js/core/online.js?v=2"></script>
+<script src="panyalearn%20data/js/profile.js?v=20"></script>
+<script src="panyalearn%20data/js/core/startup.js?v=8"></script>
+
+</body>
+</html>
