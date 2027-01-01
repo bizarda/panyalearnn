@@ -341,7 +341,9 @@ const Maskot = {
     this.tampil(this.pilih(this.kataAcak), 'senang', 6000, tampilTombol);
   },
   cekStreak() {
-    const n = (typeof data !== 'undefined' && data.streak?.current_streak) || 0;
+    const n = typeof currentStreak === 'function'
+      ? currentStreak()
+      : (typeof data !== 'undefined' && data.streak?.current_streak) || 0;
     this.tampil(n > 0 ? `Streak kamu <b>${n} hari</b>! Pertahankan terus ya!` : 'Yuk review 1 flashcard hari ini biar streak mulai menyala! 🔥', n > 0 ? 'senang' : 'diam', 6000, true);
   },
   klikAcak() {

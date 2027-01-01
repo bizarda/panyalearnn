@@ -24,6 +24,10 @@
 .profile-metric-note{margin:9px 2px 0}
 .profile-trend{margin-top:22px;padding:16px;border:1px solid var(--line);border-radius:15px;background:color-mix(in srgb,var(--card) 90%,var(--accent) 10%)}
 .profile-trend h3{margin:0 0 4px}
+.profile-trend-subchart{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+.profile-trend-subchart h4{margin:0 0 4px}
+.profile-accuracy-line{fill:none;stroke:var(--profile-trend-quizzes);stroke-width:3;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.profile-accuracy-point{fill:var(--profile-trend-quizzes);stroke:var(--card);stroke-width:2;vector-effect:non-scaling-stroke}
 .profile-range-list,.profile-legend-list{display:flex;flex-wrap:wrap;gap:7px;margin:12px 0}
 .profile-range{padding:7px 11px;font-size:12px}
 .profile-range.active{outline:2px solid color-mix(in srgb,var(--accent) 45%,transparent);outline-offset:1px}
@@ -44,7 +48,7 @@
 .profile-legend>span{width:9px;height:9px;flex:none;border-radius:50%;background:var(--series-color)}
 .profile-legend:not(.active){opacity:.7}
 .profile-legend b{margin-left:3px}
-.profile-trend>p:last-child{margin-bottom:0}
+.profile-trend-subchart>p:last-child{margin-bottom:0}
 .profile-section{margin-top:24px}
 .profile-section>h3{margin:0 0 10px}
 .profile-quiz-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}

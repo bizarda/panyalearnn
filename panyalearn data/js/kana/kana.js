@@ -48,15 +48,15 @@ function kanaTable(title,rows){
 
 function kanaPage(){
  kanaSubject=page==='kanji'?'kanji':'kana';
+ if(kanaView==='game')kanaView='table';
  return `<div class="panel">
   <h2 class="title">${kanaSubject==='kanji'?'Belajar Kanji':'Belajar Hiragana &amp; Katakana'}</h2>
   ${kanaSubject==='kanji'?kanjiLevelTabs():''}
   <div class="kana-view-tabs">
    <button type="button" class="${kanaView==='table'?'':'secondary'}" data-kana-view="table">Tabel</button>
    <button type="button" class="${kanaView==='learn'?'':'secondary'}" data-kana-view="learn">Belajar</button>
-   <button type="button" class="${kanaView==='game'?'':'secondary'}" data-kana-view="game">Minigame</button>
   </div>
-  ${kanaView==='table'?kanaTables():kanaView==='learn'?(kanaPractice?kanaPracticePage():kanaLearnSetup()):(kanaGame?kanaGamePage():kanaGameSetup())}
+  ${kanaView==='table'?kanaTables():(kanaPractice?kanaPracticePage():kanaLearnSetup())}
  </div>`;
 }
 
@@ -65,11 +65,19 @@ let kanaSubject='kana';
 let kanaPractice=null;
 let kanaGame=null;
 let kanaTimer=null;
+let kanaSkipHeld=false;
 let kanjiLevel='N5';
 const kanaLearnDefaults={script:'hiragana',group:'basic',mode:'type',count:20};
 const kanaGameDefaults={script:'mixed',group:'basic',duration:30};
 const kanjiLearnDefaults={script:'kanji',group:'N5',material:'vocab',mode:'type',count:20};
 const kanjiGameDefaults={script:'kanji',group:'N5',material:'vocab',duration:30};
+const isKanaSpaceKey=event=>event.code==='Space'||event.key===' '||event.key==='Spacebar';
+const isKanaSkipKey=event=>isKanaSpaceKey(event)||event.key==='Enter'||event.code==='Enter';
+
+document.addEventListener('keyup',event=>{
+ if(isKanaSkipKey(event))kanaSkipHeld=false;
+});
+window.addEventListener('blur',()=>{kanaSkipHeld=false});
 
 const flatKanaRows=rows=>rows.flatMap(row=>row.single?[row.single]:row.cells.filter(Boolean));
 const katakanaByRomaji=new Map(flatKanaRows(KATAKANA_ROWS).map(([kana,romaji])=>[romaji,kana]));
@@ -105,7 +113,7 @@ const kanjiKanaRomaji=new Map(KANA_ALL.flatMap(item=>[
 function kanjiLevelTabs(){
  return `<div class="kanji-level-tabs" aria-label="Pilih level JLPT">${KANJI_LEVELS.map(level=>{
   const count=KANJI_DATA.filter(item=>item.level===level).length;
-  return `<button type="button" class="${level===kanjiLevel?'':'secondary'}" data-kanji-level="${level}" aria-pressed="${level===kanjiLevel}">${level}<small>${count}</small></button>`;
+  return `<button type="button" class="${level===kanjiLevel?'selected':'secondary'}" data-kanji-level="${level}" aria-pressed="${level===kanjiLevel}">${level}<small>${count}</small></button>`;
  }).join('')}</div>`;
 }
 
@@ -133,6 +141,10 @@ function kanjiMeaning(item){return PanyaI18n.mark(kanjiPlainMeaning(item),'auto'
 
 function kanaAcceptedAnswers(item){
  return item.acceptedRomaji?.length?item.acceptedRomaji:[item.romaji];
+}
+
+function kanaSprintAcceptedAnswers(item){
+ return [...new Set(kanaAcceptedAnswers(item).map(answer=>String(answer||'').normalize('NFKC').trim().toLowerCase()).filter(Boolean))];
 }
 
 function kanjiAnswerSummary(item){
@@ -207,7 +219,7 @@ function kanaPool(script,group){
 }
 
 function kanjiVocabPool(level){
- return KANJI_VOCAB_DATA.filter(item=>item.level===level).map(item=>({
+ return KANJI_VOCAB_DATA.filter(item=>item.level===level&&/[\u4e00-\u9fff々〆ヶ]/.test(item.word||'')).map(item=>({
   kana:item.word,reading:item.readings[0],readings:item.readings,
   romaji:item.romaji[0],readingRomaji:item.romaji,acceptedRomaji:item.romaji,
   meaning:item.meanings.join('; ')
@@ -393,14 +405,20 @@ function saveKanaBest(config,score){
  return score;
 }
 
+function kanaGameRankingVariant(config,subject){
+ return subject==='kanji'
+  ?`${config.group} · ${config.material||'vocab'} · ${config.duration} detik`
+  :`${config.script} · ${config.group} · ${config.duration} detik`;
+}
+
 function kanaGameSetup(){
  const config=kanaGame?.config||currentGameDefaults();
  const best=getKanaBest(config);
- return `<section class="kana-mode-card">
+ return `<section class="kana-mode-card minigame-option-group">
   <h3>${kanaSubject==='kanji'?'Kanji Sprint':'Kana Sprint'}</h3>
   <p class="muted">${kanaSubject==='kanji'
    ?isKanjiReadingMaterial(config.material)?`Ketik bacaan ${config.material==='kun'?'Kun-yomi':config.material==='on'?'On-yomi':'Kun-yomi atau On-yomi'} secepat mungkin.`:'Ketik bacaan romaji kosakata secepat mungkin.'
-   :'Ketik romaji secepat mungkin.'} Spasi untuk melewati.</p>
+   :'Ketik romaji secepat mungkin.'} Spasi melewati satu soal; huruf yang tidak cocok langsung dihapus.</p>
   <div class="kana-settings">
    ${kanaSubject==='kana'?`<label>Sistem aksara ${kanaSelect('kanaGameScript',config.script,kanaScriptOptions())}</label>`:''}
    ${kanaSubject==='kana'?`<label>Kelompok ${kanaSelect('kanaGameGroup',config.group,kanaGroupOptions())}</label>`:''}
@@ -409,8 +427,7 @@ function kanaGameSetup(){
   </div>
   ${kanaSubject==='kanji'?`<p class="muted small">${kanjiMaterialDescription(config.material,kanjiLevel)}</p>`:''}
   ${best?`<p class="kana-best">Rekor terbaik: ${best.correct} benar · ${best.accuracy}% akurasi</p>`:''}
-  <button type="button" id="kanaGameStart">Mulai Sprint</button>
-  <button type="button" class="secondary" data-kana-view="learn">Belajar dulu</button>
+  <button type="button" class="minigame-option-start" id="kanaGameStart">Mulai Sprint</button>
  </section>`;
 }
 
@@ -427,8 +444,9 @@ function kanaGamePage(){
   <p class="kana-score">${kanaGame.correct} benar</p>
   <p>${kanaGame.misses} meleset · ${kanaGame.accuracy}% akurasi · ${Math.round(kanaGame.correct*60/kanaGame.config.duration)} KPM</p>
   ${kanaGame.best?'<p class="kana-best">Rekor terbaik!</p>':''}
+  ${kanaGame.leaderboardStatus?`<p class="muted small" role="status">${escapeKanaHtml(kanaGame.leaderboardStatus)}</p>`:''}
+  <button type="button" class="secondary" data-game-ranking="${kanaSubject==='kanji'?'kanji':'kana'}" data-game-variant="${escapeKanaHtml(kanaGameRankingVariant(kanaGame.config,kanaSubject))}" ${kanaGame.leaderboardStatus==='Menyimpan rekor…'?'disabled':''}>🏆 Lihat ranking</button>
   <button type="button" id="kanaGameAgain">Main lagi</button>
-  <button type="button" class="secondary" id="kanaGameSettings">Pengaturan</button>
  </section>`;
  const current=kanaGameItem(0),previous=kanaGameItem(-1),next=kanaGameItem(1);
  return ` <section class="kana-mode-card kana-game-round${kanaSubject==='kanji'?' kanji-game-round':''}">
@@ -444,13 +462,14 @@ function kanaGamePage(){
   </form>
   <p class="muted small">${kanaSubject==='kanji'
    ?isKanjiReadingMaterial(kanaGame.config.material)?`Ketik bacaan ${current.readingType==='kun'?'Kun-yomi':'On-yomi'}`:'Ketik bacaan kosakata'
-   :'Ketik romaji'} · Spasi untuk melewati</p>
+   :'Ketik romaji'} · Spasi melewati satu soal</p>
  </section>`;
 }
 
 function startKanaGame(config=currentGameDefaults()){
  const pool=activeKanaPool(config);
- kanaGame={config:{...config},pool,items:kanaShuffle(pool),index:0,correct:0,misses:0,seconds:Number(config.duration),status:'playing',best:false};
+ kanaSkipHeld=false;
+ kanaGame={config:{...config},pool,items:kanaShuffle(pool),index:0,correct:0,misses:0,seconds:Number(config.duration),status:'playing',best:false,startedAt:Date.now()};
  kanaView='game';
  render();
  $('kanaSprintInput')?.focus();
@@ -458,7 +477,7 @@ function startKanaGame(config=currentGameDefaults()){
  kanaGame.deadline=Date.now()+Number(config.duration)*1000;
  const timer=setInterval(()=>{
   if(kanaTimer!==timer||!kanaGame||kanaGame.status!=='playing')return;
-  if(page!=='kana'&&page!=='kanji'){leaveKanaPage();return}
+  if(page!=='quiz'||minigameView!==kanaSubject){leaveKanaMiniGame();return}
   kanaGame.seconds=Math.max(0,Math.ceil((kanaGame.deadline-Date.now())/1000));
   if(kanaGame.seconds===0){finishKanaGame();return}
   const clock=$('kanaGameClock'),progress=$('kanaGameProgress');
@@ -480,6 +499,7 @@ function advanceKanaGame(correct){
 async function finishKanaGame(){
  if(!kanaGame||kanaGame.status!=='playing')return;
  clearInterval(kanaTimer);kanaTimer=null;
+ kanaSkipHeld=false;
  kanaGame.status='done';
  const total=kanaGame.correct+kanaGame.misses;
  kanaGame.accuracy=total?Math.round(kanaGame.correct/total*100):0;
@@ -487,12 +507,23 @@ async function finishKanaGame(){
  kanaGame.best=kanaGame.correct>0&&(!previous||kanaGame.correct>previous.correct);
  saveKanaBest(kanaGame.config,{correct:kanaGame.correct,accuracy:kanaGame.accuracy});
  const subject=kanaGame.config.script==='kanji'?'kanji':'kana';
+ const completedGame=kanaGame;
+ completedGame.leaderboardStatus='Menyimpan rekor…';
  render();
+ const ranking=await window.PanyaLeaderboard.recordScore({
+  gameId:subject,variant:kanaGameRankingVariant(completedGame.config,subject),
+  score:completedGame.correct,total,elapsedMs:Date.now()-completedGame.startedAt,
+  accuracy:completedGame.accuracy
+ });
+ completedGame.leaderboardStatus=ranking.ok
+  ?ranking.recorded?'Rekor tersimpan.':'Rekor terbaikmu masih tersimpan.'
+  :`Rekor ranking gagal disimpan: ${ranking.error}`;
+ if(kanaGame===completedGame&&page==='quiz'&&minigameView===subject)render();
  await trackLearningActivity({
   type:`${subject}_sprint`,
   title:`${subject==='kanji'?'Kanji':'Kana'} Sprint`,
-  detail:`${kanaGame.config.group} · ${kanaGame.config.material||kanaGame.config.script} · ${kanaGame.config.duration} detik · ${kanaGame.correct} benar, ${kanaGame.misses} meleset · ${kanaGame.accuracy}% akurasi`,
-  score:kanaGame.correct,
+  detail:`${completedGame.config.group} · ${completedGame.config.material||completedGame.config.script} · ${completedGame.config.duration} detik · ${completedGame.correct} benar, ${completedGame.misses} meleset · ${completedGame.accuracy}% akurasi`,
+  score:completedGame.correct,
   total
  });
 }
@@ -548,12 +579,43 @@ function bindKana(){
   event.preventDefault();advanceKanaGame(false);
  });
  $('kanaSprintInput')?.addEventListener('input',event=>{
-  const answer=event.target.value.trim().toLowerCase();
-  if(kanaAcceptedAnswers(kanaGameItem(0)).includes(answer))advanceKanaGame(true);
+  if(event.isComposing||!kanaGame||kanaGame.status!=='playing')return;
+  const input=event.currentTarget,answer=input.value.normalize('NFKC').trim().toLowerCase();
+  const accepted=kanaSprintAcceptedAnswers(kanaGameItem(0));
+  if(accepted.includes(answer)){advanceKanaGame(true);return}
+  if(answer&&!accepted.some(expected=>expected.startsWith(answer)))input.value='';
  });
- $('kanaSprintInput')?.addEventListener('keydown',event=>{
-  if(event.key===' '){event.preventDefault();advanceKanaGame(false)}
+ $('kanaSprintForm')?.addEventListener('keydown',event=>{
+  if(event.key==='Enter'&&(event.isComposing||event.keyCode===229))return;
+  if(!isKanaSkipKey(event))return;
+  event.preventDefault();
+  if(event.repeat||kanaSkipHeld)return;
+  kanaSkipHeld=true;
+  advanceKanaGame(false);
  });
  $('kanaGameAgain')?.addEventListener('click',()=>startKanaGame(kanaGame.config));
- $('kanaGameSettings')?.addEventListener('click',()=>{kanaGame=null;render()});
+ $('kanaGameSettings')?.addEventListener('click',()=>{
+  clearInterval(kanaTimer);kanaTimer=null;kanaGame=null;kanaSkipHeld=false;render();
+ });
 }
+
+function kanaMiniGamePage(subject){
+ kanaSubject=subject;
+ kanaView='game';
+ return `<div class="panel minigame-options-page kana-sprint-page">
+  <div class="row wraprow minigame-options-header">${kanaGame
+   ?`<button type="button" class="ghost" id="kanaGameSettings">← Opsi ${subject==='kanji'?'Kanji':'Kana'}</button>`
+   :'<button type="button" class="ghost" data-minigame-hub>← Minigame</button>'}
+   <span class="badge">${subject==='kanji'?'漢 Kanji Sprint':'あ Kana Sprint'}</span></div>
+  ${subject==='kanji'&&!kanaGame?kanjiLevelTabs():''}
+  ${kanaGame?kanaGamePage():kanaGameSetup()}
+ </div>`;
+}
+
+function leaveKanaMiniGame(){
+ clearInterval(kanaTimer);kanaTimer=null;kanaGame=null;kanaSkipHeld=false;
+}
+
+window.PanyaMiniGames=window.PanyaMiniGames||{};
+window.PanyaMiniGames.kana={page:()=>kanaMiniGamePage('kana'),bind:bindKana,beforeExit:leaveKanaMiniGame};
+window.PanyaMiniGames.kanji={page:()=>kanaMiniGamePage('kanji'),bind:bindKana,beforeExit:leaveKanaMiniGame};

@@ -196,8 +196,7 @@ async function simpanSesi(){
   });
   if(r.error){alert('Gagal menyimpan: '+r.error.message);return}
   antrian=[];tulisSesi();lihatRingkasan=false;bersihkanKartuTerjadwal();reviewMode='due';
-  if(typeof syncStreak==='function'){await syncStreak();showFlame()}
-  else if(typeof updateStreak==='function')await updateStreak();
+  await syncStreak();showFlame();
   await loadData();
   await tandaiPaketSelesai();
   page='home';

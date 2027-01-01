@@ -41,7 +41,7 @@ function startQuiz(limit){
  const list=shuffle(pool).slice(0,limit).map(q=>({...q,quiz_options:shuffle(q.quiz_options)}));
  if(!list.length)return;
  const level=quizLevel||null,mode=quizMode;
- game={owner:user.id,source,level,mode,questionType:quizType,lives:quizLives,rankable:source!=='flash'&&quizType==='campur'&&quizLives===null&&QUIZ_LEVELS.includes(level)&&RANKED_QUIZ_MODES.includes(mode)&&[5,10].includes(list.length),list,index:0,score:0,combo:0,best:0,right:0,wrong:[]};
+ game={owner:user.id,source,level,mode,questionType:quizType,lives:quizLives,rankable:source!=='flash'&&quizType==='campur'&&quizLives===null&&QUIZ_LEVELS.includes(level)&&RANKED_QUIZ_MODES.includes(mode)&&[5,10].includes(list.length),startedAt:Date.now(),list,index:0,score:0,combo:0,best:0,right:0,wrong:[],answerSavePromises:[]};
  nextQuestion();
 }
 
@@ -63,8 +63,10 @@ function answerQuiz(optionId){
   g.points=1;
   g.score+=1;
  }else{g.combo=0;g.wrong.push(q)}
- if(o&&!q.flashcardGenerated)db.from('user_answers').insert({user_id:user.id,quiz_id:q.id,selected_option_id:o.id,is_correct:o.is_correct})
-  .then(r=>{if(r.error)console.warn('user_answers',r.error.message)});
+ if(o&&!q.flashcardGenerated)g.answerSavePromises.push(
+  db.from('user_answers').insert({user_id:user.id,quiz_id:q.id,selected_option_id:o.id,is_correct:o.is_correct})
+   .then(r=>{if(r.error)console.warn('user_answers',r.error.message)})
+ );
  if(page==='quiz')render();
 }
 
@@ -75,13 +77,27 @@ async function advanceQuiz(){
  g.index++;
  if(g.index<g.list.length){nextQuestion();return}
  g.done=true;
+ g.leaderboardStatus='Menyimpan rekor…';
  render();
- await saveScore(g);await updateStreak();await loadData();
+ await Promise.all(g.answerSavePromises);await saveScore(g);await syncStreak();showFlame();await loadData();
 }
 
 let rank=null;
 
 async function saveScore(g){
+ const source=g.source==='flash'?'Flashcard':'Kuis utama';
+ const type=g.questionType==='campur'?'Campur':QUIZ_TYPES.find(([value])=>value===g.questionType)?.[1]||g.questionType;
+ const lives=g.lives===null?'tanpa nyawa':g.lives===Infinity?'nyawa bebas':`${g.lives} nyawa`;
+ const variant=`${source} · ${g.level||'Semua level'} · ${QUIZ_MODES[g.mode][0]} · ${g.list.length} soal · ${type} · ${lives}`;
+ const leaderboard=await window.PanyaLeaderboard.recordScore({
+  gameId:'quiz',variant,score:g.right,total:g.list.length,
+  elapsedMs:Date.now()-g.startedAt,accuracy:Math.round(g.right/g.list.length*100)
+ });
+ if(!leaderboard.ok)alert('Skor tidak masuk ranking minigame: '+leaderboard.error);
+ g.leaderboardStatus=leaderboard.ok
+  ?leaderboard.recorded?'Rekor tersimpan.':'Rekor terbaikmu masih tersimpan.'
+  :`Rekor ranking gagal disimpan: ${leaderboard.error}`;
+ if(page==='quiz'&&game===g)render();
  if(!g.rankable)return;
  const r=await db.from('quiz_scores').insert({
   user_id:user.id,name:(profile.display_name||'Pengguna').slice(0,40),
@@ -148,6 +164,7 @@ function quizPage(){
   @media(prefers-reduced-motion:reduce){.quiz-option-correct,.quiz-option-wrong{animation:none}}
  </style>
  <div class="panel" style="text-align:center">
+  <div class="row wraprow minigame-options-header"><button class="ghost" id="quitQuiz">← Opsi Kuis</button><span class="badge">${QUIZ_MODES[game.mode][0]}</span></div>
   <div class="row"><span>Soal ${game.index+1}/${game.list.length} · ${QUIZ_MODES[game.mode][0]}${game.lives===null?'':` · ${game.lives===Infinity?'♾️ Nyawa bebas':`❤️ ${Math.max(0,game.lives-game.wrong.length)} tersisa`}`}</span><b>⭐ ${game.score}</b><span>${game.combo>1?'🔥 '+game.combo+'x':''}</span></div>
   ${game.answered?'':`<div style="height:10px;background:#ddd;border-radius:9px;margin:10px 0;overflow:hidden"><div style="height:100%;background:#864cbf;animation:quizbar ${QUIZ_SECONDS}s linear -${left}s forwards"></div></div>`}
   <h2 style="margin:28px 0">${PanyaI18n.mark(q.question,'auto')}</h2>
@@ -167,46 +184,50 @@ function quizPage(){
   ${game.answered?`<h3>${game.points?'Benar! +'+game.points:(game.picked===null?'Waktu habis!':'Belum tepat.')}</h3>
    <p>${game.points?'':`Jawaban: <b>${PanyaI18n.mark(correct.option_text,'auto')}</b>. `}${PanyaI18n.mark(q.explanation||'','auto')}</p>
    <button id="nextQuizQuestion">${game.index===game.list.length-1?'Lihat hasil':'Lanjut ke soal berikutnya →'}</button>`:''}
-  <button class="ghost" id="quitQuiz">Keluar dari kuis</button>
  </div>`;
 }
 
 function quizResult(){
  const total=game.list.length;
- return `<div class="panel" style="text-align:center">
+ return `<div class="panel minigame-options-page quiz-result" style="text-align:center">
+  <div class="row wraprow minigame-options-header"><button class="ghost" id="quitQuiz">← Opsi Kuis</button><span class="badge">🏆 Hasil</span></div>
   <h2 class="title">🏆 Selesai!</h2>
   <h1>⭐ ${game.score}</h1>
   <p>Benar ${game.right} dari ${total} (${Math.round(game.right/total*100)}%) · combo terbaik ${game.best}x</p>
   ${game.wrong.map(q=>`<div class="item"><b>${PanyaI18n.mark(q.question,'auto')}</b><br>✅ ${PanyaI18n.mark(q.quiz_options.find(o=>o.is_correct).option_text,'auto')}</div>`).join('')}
-  ${game.rankable?`<button class="secondary" data-rank="${total}:1:${game.level}:${game.mode}">🏆 Lihat ranking ${game.level} · ${QUIZ_MODES[game.mode][0]}</button>`:`<p class="muted small">${game.lives!==null?'Mode nyawa tidak masuk ranking.':game.questionType!=='campur'?'Kategori soal khusus tidak masuk ranking.':'Mode latihan ini tidak masuk ranking.'}</p>`}
-  <div class="actions"><button ${game.source==='flash'?'data-start-flash="1"':`data-start="${total}"`}>Main lagi</button><button class="ghost" id="quitQuiz">Kembali</button></div>
+  ${game.leaderboardStatus?`<p class="muted small" role="status">${esc(game.leaderboardStatus)}</p>`:''}
+  <button class="secondary" data-game-ranking="quiz" data-game-variant="${esc(`${game.source==='flash'?'Flashcard':'Kuis utama'} · ${game.level||'Semua level'} · ${QUIZ_MODES[game.mode][0]} · ${total} soal · ${game.questionType==='campur'?'Campur':QUIZ_TYPES.find(([value])=>value===game.questionType)?.[1]||game.questionType} · ${game.lives===null?'tanpa nyawa':game.lives===Infinity?'nyawa bebas':`${game.lives} nyawa`}`)}" ${game.leaderboardStatus==='Menyimpan rekor…'?'disabled':''}>🏆 Lihat ranking</button>
+  ${game.rankable?`<button class="ghost" data-rank="${total}:1:${game.level}:${game.mode}">Ranking skor kuis</button>`:''}
+  <div class="actions"><button ${game.source==='flash'?'data-start-flash="1"':`data-start="${total}"`}>Main lagi</button></div>
  </div>`;
 }
 
 function quizMenu(){
  const n=quizLevelList(quizLevel).length;
- const tab=(value,label)=>`<button class="${quizLevel===value?'':'secondary'}" data-qlevel="${value}">${label} (${quizLevelList(value).length})</button>`;
+ const tab=(value,label)=>`<button class="${quizLevel===value?'selected':'secondary'}" aria-pressed="${quizLevel===value}" data-qlevel="${value}">${label} (${quizLevelList(value).length})</button>`;
  const typeButtons=[['campur','Campur',quizQuestionList(quizLevel,'campur').length],...QUIZ_TYPES.map(([type,label])=>[type,label,quizQuestionList(quizLevel,type).length])]
-  .map(([type,label,count])=>`<button class="${quizType===type?'':'secondary'}" data-qtype="${type}">${label} (${count})</button>`).join('');
+  .map(([type,label,count])=>`<button class="${quizType===type?'selected':'secondary'}" aria-pressed="${quizType===type}" data-qtype="${type}">${label} (${count})</button>`).join('');
  const options=q=>['',...QUIZ_LEVELS].map(l=>`<option value="${l}" ${(q.level||'')===l?'selected':''}>${l||'Tanpa level'}</option>`).join('');
  const typeOptions=selected=>QUIZ_TYPES.map(([type,label])=>`<option value="${type}" ${selected===type?'selected':''}>${label}</option>`).join('');
- const modeButtons=list=>list.map(k=>`<button class="${quizMode===k?'':'secondary'}" data-qmode="${k}">${QUIZ_MODES[k][0]}</button>`).join('');
+ const modeButtons=list=>list.map(k=>`<button class="${quizMode===k?'selected':'secondary'}" aria-pressed="${quizMode===k}" data-qmode="${k}">${QUIZ_MODES[k][0]}</button>`).join('');
  const lifeChoice=quizLives===null?'off':quizLives===Infinity?'unlimited':String(quizLives);
  const lifeButtons=[['off','🛡️ Tanpa nyawa'],['1','💔 1 nyawa'],['2','🧡 2 nyawa'],['3','❤️ 3 nyawa'],['unlimited','♾️ Nyawa bebas']]
-  .map(([value,label])=>`<button class="${lifeChoice===value?'':'secondary'}" data-qlives="${value}">${label}</button>`).join('');
+  .map(([value,label])=>`<button class="${lifeChoice===value?'selected':'secondary'}" aria-pressed="${lifeChoice===value}" data-qlives="${value}">${label}</button>`).join('');
  const challengeMode=quizLives!==null;
- const sizeButtons=[5,10,20].filter(size=>size<=n).map(size=>`<button data-start="${size}">Main ${size} soal</button>`);
- if(!sizeButtons.length||![5,10,20].includes(n))sizeButtons.push(`<button data-start="${n}">Main semua ${n} soal</button>`);
- return `<div class="panel">
- <div class="row wraprow"><h2 class="title">🎯 Kuis pilihan ganda</h2><button class="ghost" data-minigame-hub>← Minigame</button></div>
- <h3>Mode waktu</h3><div class="actions">${modeButtons(RANKED_QUIZ_MODES)}</div>
- <h3>Nyawa · aktif berarti tanpa ranking</h3><div class="actions">${lifeButtons}</div>
- <div class="actions">${tab('','Semua')}${QUIZ_LEVELS.map(l=>tab(l,l)).join('')}</div>
- <div class="actions">${typeButtons}</div>
- <p class="muted small">Ranking tersedia per level untuk mode Kilat, Klasik, dan Santai dengan sesi 5 atau 10 soal jika nyawa nonaktif dan kategori Campur dipilih.</p>
- ${challengeMode?'<p class="muted small">Mode nyawa tidak masuk ranking. Pilih jumlah soal untuk sesi ini.</p>':''}
- ${n?`<p>${n} soal tersedia · ${QUIZ_SECONDS} detik per soal</p>
-  <div class="actions">${sizeButtons.join('')}</div>`
+ const sizeButtons=[5,10,20].filter(size=>size<=n).map(size=>`<button class="secondary" data-start="${size}">Main ${size} soal</button>`);
+ if(!sizeButtons.length||![5,10,20].includes(n))sizeButtons.push(`<button class="secondary" data-start="${n}">Main semua ${n} soal</button>`);
+ return `<div class="panel minigame-options-page quiz-options">
+ <div class="row wraprow minigame-options-header"><button class="ghost" data-minigame-hub>← Minigame</button><span class="badge">🎯 Kuis pilihan ganda</span></div>
+ <h2 class="title">Atur sesi kuis</h2>
+ <p class="muted">Pilih mode, nyawa, level, dan jenis soal sebelum mulai.</p>
+ <section class="minigame-option-group"><h3>Mode waktu</h3><div class="minigame-option-buttons">${modeButtons(RANKED_QUIZ_MODES)}</div></section>
+ <section class="minigame-option-group"><h3>Nyawa</h3><p class="muted small">Mode nyawa tidak masuk ranking.</p><div class="minigame-option-buttons">${lifeButtons}</div></section>
+ <section class="minigame-option-group"><h3>Level JLPT</h3><div class="minigame-option-buttons">${tab('','Semua')}${QUIZ_LEVELS.map(l=>tab(l,l)).join('')}</div></section>
+ <section class="minigame-option-group"><h3>Kategori soal</h3><div class="minigame-option-buttons">${typeButtons}</div></section>
+ <p class="muted small quiz-ranking-note">Ranking dipisah sesuai pengaturan sesi.</p>
+ ${challengeMode?'<p class="muted small">Pilih jumlah soal untuk sesi ini.</p>':''}
+ ${n?`<section class="minigame-option-group quiz-start-group"><h3>Jumlah soal</h3><p class="muted small">${n} soal tersedia · ${QUIZ_SECONDS} detik per soal</p>
+  <div class="minigame-option-buttons quiz-count-options">${sizeButtons.join('')}</div></section>`
   :`<div class="empty">${quizType==='campur'?'Belum ada soal di level ini.':'Belum ada soal kategori ini. Admin dapat mengatur kategori di Kelola soal.'}</div>`}
  ${admin()?`<h3>Kelola soal</h3>
   <button id="newQuiz">+ Tambah kuis</button> <button class="secondary" id="importQuiz">⬆ Import CSV</button>

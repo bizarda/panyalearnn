@@ -198,7 +198,8 @@ function modernConjugationStart(){
  const words=shuffle(CONJUGATION_VERBS).slice(0,questionCount);
  conjugationGame={
   questions:shuffle(questionForms).map((form,index)=>({verb:words[index],form})),
-  index:0,score:0,answered:false,correct:false,hintShown:false,done:false,activityLogged:false
+  index:0,score:0,answered:false,correct:false,hintShown:false,done:false,activityLogged:false,
+  startedAt:Date.now(),selectedForms:[...conjugationSettings.formIds].sort()
  };
  minigameView='conjugation';
  render();
@@ -210,6 +211,14 @@ function modernConjugationSelectionMessage(){
  if(selectedCount>questionCount)return `Putaran ini memilih ${questionCount} dari ${selectedCount} bentuk secara acak.`;
  if(selectedCount<questionCount)return `Semua ${selectedCount} bentuk akan muncul; sisanya mengulang bentuk terpilih.`;
  return `Semua ${selectedCount} bentuk akan muncul satu kali.`;
+}
+
+function modernConjugationRankingVariant(current){
+ const selected=new Set(current.selectedForms);
+ const mask=CONJUGATION_FORMS.reduce((value,form,index)=>
+  selected.has(form.id)?value+(2**index):value,0
+ );
+ return `${current.questions.length} soal · ${selected.size} bentuk · ${mask.toString(36)}`;
 }
 
 function modernUpdateConjugationSettingsUI(){
@@ -290,11 +299,11 @@ function modernConjugationPage(){
  if(!conjugationGame){
   const selectedFormIds=new Set(conjugationSettings.formIds);
   const selectedCount=selectedFormIds.size;
-  return `<div class="panel conjugation-setup">
-   <div class="row wraprow"><button class="ghost" data-minigame-hub>← Minigame</button><span class="badge">🔤 Konjugasi</span></div>
+  return `<div class="panel conjugation-setup minigame-options-page">
+   <div class="row wraprow minigame-options-header"><button class="ghost" data-minigame-hub>← Minigame</button><span class="badge">🔤 Konjugasi</span></div>
    <h2 class="title">Latihan konjugasi kata kerja</h2>
    <p class="muted">Latih ${CONJUGATION_FORMS.length} bentuk umum—mulai dari bentuk kamus hingga potensial, pasif, dan kausatif. Jawaban boleh ditulis dalam hiragana atau romaji.</p>
-   <section class="conjugation-practice-settings">
+   <section class="conjugation-practice-settings minigame-option-group">
     <h3>Jumlah soal</h3>
     <div class="conjugation-count-options" role="group" aria-label="Pilih jumlah soal">
      ${CONJUGATION_QUESTION_COUNTS.map(count=>`<button type="button" class="${count===conjugationSettings.questionCount?'selected':''}" data-conjugation-count="${count}" aria-pressed="${count===conjugationSettings.questionCount}">${count} soal</button>`).join('')}
@@ -314,21 +323,23 @@ function modernConjugationPage(){
     }).join('')}</div>
    </details>
    <p class="conjugation-audio-status" data-conjugation-audio-status role="status" aria-live="polite"></p>
-   <button data-conjugation-start ${selectedCount?'':'disabled'}>Mulai latihan · ${conjugationSettings.questionCount} soal</button>
+   <button class="minigame-option-start" data-conjugation-start ${selectedCount?'':'disabled'}>Mulai latihan · ${conjugationSettings.questionCount} soal</button>
   </div>`;
  }
- if(conjugationGame.done)return `<div class="panel conjugation-result">
-  <button class="ghost" data-minigame-hub>← Minigame</button>
+ if(conjugationGame.done)return `<div class="panel conjugation-result minigame-options-page">
+  <div class="row wraprow minigame-options-header"><button class="ghost" data-conjugation-change-settings>← Opsi Konjugasi</button><span class="badge">🔤 Hasil latihan</span></div>
   <div class="conjugation-result-icon">🏆</div><h2 class="title">Latihan selesai!</h2>
   <p class="conjugation-result-score">${conjugationGame.score}<small> / ${conjugationGame.questions.length} benar</small></p>
+  ${conjugationGame.leaderboardStatus?`<p class="muted small" role="status">${esc(conjugationGame.leaderboardStatus)}</p>`:''}
+  <button class="secondary" data-game-ranking="conjugation" data-game-variant="${esc(modernConjugationRankingVariant(conjugationGame))}" ${conjugationGame.leaderboardStatus==='Menyimpan rekor…'?'disabled':''}>🏆 Lihat ranking</button>
   <p class="muted">${conjugationGame.activityLogged?'Progres sudah dicatat di Profil.':'Pencatatan progres ke Profil belum berhasil.'}</p>
-  <div class="actions"><button data-conjugation-start>Main lagi</button><button class="secondary" data-conjugation-change-settings>Atur soal</button>${conjugationGame.activityLogged?'':`<button class="secondary" data-conjugation-retry-log>Coba simpan ke Profil</button>`}</div>
+  <div class="actions"><button data-conjugation-start>Main lagi</button>${conjugationGame.activityLogged?'':`<button class="secondary" data-conjugation-retry-log>Coba simpan ke Profil</button>`}</div>
  </div>`;
  const question=conjugationGame.questions[conjugationGame.index];
  const answer=modernConjugate(question.verb,question.form.id);
  return `<div class="panel conjugation-panel">
   <div class="conjugation-top">
-   <button class="ghost conjugation-exit" data-minigame-hub aria-label="Keluar dari konjugasi">✕</button>
+  <button class="ghost conjugation-exit" data-conjugation-change-settings aria-label="Kembali ke opsi konjugasi">← Opsi Konjugasi</button>
    <div class="conjugation-progress-copy"><b>${conjugationGame.index+1} dari ${conjugationGame.questions.length}</b><span>Skor ${conjugationGame.score}/${conjugationGame.index+(conjugationGame.answered?1:0)}</span></div>
    <div class="conjugation-progress"><i style="width:${Math.round(conjugationGame.index/conjugationGame.questions.length*100)}%"></i></div>
   </div>
@@ -363,6 +374,19 @@ async function modernSaveConjugationActivity(){
  if(conjugationGame===current&&page==='quiz'&&minigameView==='conjugation')render();
 }
 
+async function modernSaveConjugationScore(current){
+ const result=await window.PanyaLeaderboard.recordScore({
+  gameId:'conjugation',
+  variant:modernConjugationRankingVariant(current),
+  score:current.score,total:current.questions.length,
+  elapsedMs:current.elapsedMs,accuracy:Math.round(current.score/current.questions.length*100)
+ });
+ current.leaderboardStatus=result.ok
+  ?result.recorded?'Rekor tersimpan.':'Rekor terbaikmu masih tersimpan.'
+  :`Rekor ranking gagal disimpan: ${result.error}`;
+ if(conjugationGame===current&&page==='quiz'&&minigameView==='conjugation')render();
+}
+
 function modernCheckConjugation(){
  if(!conjugationGame||conjugationGame.answered)return;
  const question=conjugationGame.questions[conjugationGame.index];
@@ -391,7 +415,10 @@ async function modernNextConjugation(){
   return;
  }
  conjugationGame.done=true;
+ conjugationGame.elapsedMs=Date.now()-conjugationGame.startedAt;
+ conjugationGame.leaderboardStatus='Menyimpan rekor…';
  render();
+ await modernSaveConjugationScore(conjugationGame);
  await modernSaveConjugationActivity();
 }
 

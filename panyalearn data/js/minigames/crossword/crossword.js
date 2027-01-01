@@ -9,6 +9,13 @@ const CROSSWORD_SIZES={
 const CROSSWORD_MAX_SAVED=3;
 let crosswordTranslationRequest=0;
 let crosswordTranslationPending=false;
+let crosswordGenerationRequest=0;
+let crosswordGenerationPending=false;
+let crosswordGenerationProgress=0;
+let crosswordGenerationMessage='Menyusun papan teka-teki silang…';
+let crosswordCorrectFlash=null;
+let crosswordCorrectFlashTimer=null;
+let crosswordWrongFlashTimer=null;
 const MODERN_ROMAJI_RULES=[...kanjiKanaRomaji.entries()]
  .filter(([kana])=>/^[ぁ-ゖ]+$/.test(kana))
  .map(([kana,romaji])=>({kana,romaji:romaji.toLowerCase()}))
@@ -117,7 +124,9 @@ function modernReadSavedCrosswords(){
  if(!key)return [];
  try{
   const saved=JSON.parse(localStorage.getItem(key)||'[]');
-  return saved.filter(modernValidSavedCrossword).filter(p=>!p.completed).slice(0,CROSSWORD_MAX_SAVED);
+  return saved.filter(modernValidSavedCrossword).filter(p=>!p.completed)
+   .map(p=>({...p,leaderboardEligible:Number.isFinite(Number(p.elapsedMs)),elapsedMs:Math.max(0,Number(p.elapsedMs)||0),activeSince:null}))
+   .slice(0,CROSSWORD_MAX_SAVED);
  }catch(error){crosswordStorageError='Puzzle tersimpan tidak dapat dibaca.';return []}
 }
 
@@ -130,8 +139,20 @@ function modernWriteCrosswords(list){
 
 function modernSaveCrossword(puzzle){
  const list=modernReadSavedCrosswords().filter(p=>p.id!==puzzle.id);
- if(!puzzle.completed)list.unshift(puzzle);
+ const wasActive=Boolean(puzzle.activeSince);
+ puzzle.elapsedMs=modernCrosswordElapsedMs(puzzle);
+ if(!puzzle.completed)list.unshift({...puzzle,activeSince:null});
+ puzzle.activeSince=wasActive&&!puzzle.completed?Date.now():null;
  return modernWriteCrosswords(list);
+}
+
+function modernCrosswordElapsedMs(puzzle){
+ return Math.max(0,Number(puzzle.elapsedMs)||0)+(puzzle.activeSince?Math.max(0,Date.now()-puzzle.activeSince):0);
+}
+
+function modernPauseCrossword(puzzle){
+ puzzle.elapsedMs=modernCrosswordElapsedMs(puzzle);
+ puzzle.activeSince=null;
 }
 
 const modernCrosswordEntryDone=(p,i)=>p.solvedEntries[i]||p.skippedEntries[i]||p.givenEntries?.[i];
@@ -149,18 +170,20 @@ function modernCrosswordSetupPage(){
   <div class="crossword-saved-info"><b>${esc(p.level)} · ${esc(CROSSWORD_SIZES[p.sizeKey]?.label||'Sedang')}</b><span>${p.solvedEntries.filter(Boolean).length}/${p.entries.length} kata</span></div>
   <div class="crossword-saved-actions"><button data-crossword-resume="${esc(p.id)}">Lanjutkan</button><button class="ghost" data-crossword-delete="${esc(p.id)}" aria-label="Hapus puzzle">✕</button></div>
  </article>`).join('');
- return `<div class="panel crossword-setup">
-  <div class="row wraprow"><button class="ghost" data-minigame-hub>← Minigame</button><span class="badge">🧩 Teka-teki silang</span></div>
-  <section class="crossword-settings-card">
+ return `<div class="panel crossword-setup minigame-options-page">
+  <div class="row wraprow minigame-options-header"><button class="ghost" data-minigame-hub>← Minigame</button><span class="badge">🧩 Teka-teki silang</span></div>
+  <h2 class="title">Atur teka-teki silang</h2>
+  <p class="muted">Pilih tingkat dan ukuran papan. Progres puzzle yang belum selesai bisa dilanjutkan nanti.</p>
+  <section class="crossword-settings-card minigame-option-group">
    <h3>Tingkat</h3>
-   <div class="crossword-choice-row">${CROSSWORD_LEVELS.map(level=>`<button class="${level===crosswordSettings.level?'':'secondary'}" data-crossword-level="${level}">${level}</button>`).join('')}</div>
+   <div class="crossword-choice-row" role="group" aria-label="Pilih tingkat JLPT">${CROSSWORD_LEVELS.map(level=>`<button class="${level===crosswordSettings.level?'selected':'secondary'}" data-crossword-level="${level}" aria-pressed="${level===crosswordSettings.level}">${level}</button>`).join('')}</div>
    <h3>Ukuran kotak</h3>
-   <div class="crossword-size-options">${Object.entries(CROSSWORD_SIZES).map(([key,o])=>`<button class="crossword-size-option ${key===crosswordSettings.size?'selected':''}" data-crossword-size="${key}"><b>${o.label}</b><span>${Math.min(o.rows,o.cols)} × ${Math.max(o.rows,o.cols)}</span></button>`).join('')}</div>
+   <div class="crossword-size-options" role="group" aria-label="Pilih ukuran papan">${Object.entries(CROSSWORD_SIZES).map(([key,o])=>`<button class="crossword-size-option ${key===crosswordSettings.size?'selected':''}" data-crossword-size="${key}" aria-pressed="${key===crosswordSettings.size}"><b>${o.label}</b><span>${Math.min(o.rows,o.cols)} × ${Math.max(o.rows,o.cols)}</span></button>`).join('')}</div>
    <label class="crossword-speak-setting"><span>🔊 Ucapkan kata setelah terjawab</span><input type="checkbox" data-crossword-speak ${crosswordSettings.speak?'checked':''}></label>
   </section>
   ${crosswordStorageError?`<p class="notice">${esc(crosswordStorageError)}</p>`:''}
   ${crosswordError?`<p class="notice">${esc(crosswordError)}</p>`:''}
-  <div class="crossword-start-row"><span class="badge">${count} kosakata cocok</span><button data-crossword-new ${saved.length>=CROSSWORD_MAX_SAVED||count<3||crosswordTranslationPending?'disabled':''}>${crosswordTranslationPending?'Menerjemahkan petunjuk…':'Buat teka-teki'}</button></div>
+  <div class="crossword-start-row"><span class="badge">${count} kosakata cocok</span><button class="minigame-option-start" data-crossword-new ${saved.length>=CROSSWORD_MAX_SAVED||count<3||crosswordTranslationPending||crosswordGenerationPending?'disabled':''}>${crosswordTranslationPending?'Menerjemahkan petunjuk…':'Buat teka-teki'}</button></div>
   <section class="crossword-saved-section"><h3>Belum selesai</h3>
    ${saved.length?`<div class="crossword-saved-list">${puzzles}</div>`:'<p class="muted small">Belum ada puzzle tersimpan.</p>'}
   </section>
@@ -175,6 +198,49 @@ function modernCrosswordAnswerMatches(input,entry){
  return clean(value)===clean(entry.romaji);
 }
 
+function modernCrosswordHasPendingRomaji(value){
+ const input=longVowels(String(value||'').normalize('NFKC').toLowerCase()).replace(/[・.\s]/g,'');
+ for(let length=1;length<=3&&length<=input.length;length++){
+  const suffix=input.slice(-length);
+  if(MODERN_ROMAJI_RULES.some(rule=>rule.romaji.startsWith(suffix)&&rule.romaji!==suffix))return true;
+ }
+ return false;
+}
+
+function modernCrosswordRejectAnswer(p,entry,message){
+ p.currentAnswer='';p.currentAnswerStatus='';p.message=message;
+ const input=$('modernCrosswordAnswer');
+ if(input){
+  input.value='';input.classList.remove('answer-wrong');
+  void input.offsetWidth;
+  input.classList.add('answer-wrong');
+ }
+ const selected=new Set(entry.cells.map(cell=>`${cell.row},${cell.col}`));
+ document.querySelectorAll('[data-modern-crossword-cell]').forEach(cell=>{
+  if(!selected.has(cell.dataset.modernCrosswordCell))return;
+  cell.classList.remove('answer-wrong');
+  void cell.offsetWidth;
+  cell.classList.add('answer-wrong');
+ });
+ entry.cells.forEach((cell,index)=>{
+  const target=document.querySelector(`[data-crossword-draft="${cell.row},${cell.col}"]`);
+  if(!target)return;
+  const solved=p.entries.some((other,i)=>modernCrosswordEntryDone(p,i)&&other.cells.some(otherCell=>otherCell.row===cell.row&&otherCell.col===cell.col));
+  target.textContent=solved?p.grid[cell.row][cell.col]:'';
+ });
+ const status=document.querySelector('.crossword-play [role="status"]');
+ if(status)status.textContent=message;
+ modernSaveCrossword(p);
+ clearTimeout(crosswordWrongFlashTimer);
+ crosswordWrongFlashTimer=setTimeout(()=>{
+  if(crosswordGame===p){
+   $('modernCrosswordAnswer')?.classList.remove('answer-wrong');
+   document.querySelectorAll('.tts-grid .answer-wrong').forEach(cell=>cell.classList.remove('answer-wrong'));
+  }
+  modernSaveCrossword(p);
+ },900);
+}
+
 function modernCrosswordSpeak(reading){
  if(!crosswordSettings.speak||!('speechSynthesis' in window))return;
  const speech=new SpeechSynthesisUtterance(reading);
@@ -182,11 +248,29 @@ function modernCrosswordSpeak(reading){
 }
 
 async function modernLogCrossword(p){
- if(p.activityLogged)return;
+ if(!p)return;
  const score=p.solvedEntries.filter(Boolean).length;
- const saved=await trackLearningActivity({type:'crossword_completed',title:'Teka-teki silang selesai',
-  detail:`${score}/${p.entries.length} kata benar · ${p.level}`,score,total:p.entries.length});
- if(saved){p.activityLogged=true;modernSaveCrossword(p)}
+ if(!p.leaderboardLogged){
+  if(!p.leaderboardEligible){
+   p.leaderboardLogged=true;
+   p.leaderboardStatus='Sesi lama tanpa catatan waktu aktif; tidak masuk ranking.';
+  }else{
+   const ranking=await window.PanyaLeaderboard.recordScore({
+    gameId:'crossword',variant:`${p.level} · ${CROSSWORD_SIZES[p.sizeKey]?.label||'Sedang'}`,
+    score,total:p.entries.length,elapsedMs:p.elapsedMs,accuracy:Math.round(score/p.entries.length*100)
+   });
+   p.leaderboardLogged=ranking.ok;
+   p.leaderboardStatus=ranking.ok
+    ?ranking.recorded?'Rekor tersimpan.':'Rekor terbaikmu masih tersimpan.'
+    :`Rekor ranking gagal disimpan: ${ranking.error}`;
+  }
+ }
+ if(!p.activityLogged){
+  const saved=await trackLearningActivity({type:'crossword_completed',title:'Teka-teki silang selesai',
+   detail:`${score}/${p.entries.length} kata benar · ${p.level}`,score,total:p.entries.length});
+  if(saved)p.activityLogged=true;
+ }
+ if(p.completed)modernSaveCrossword(p);
  if(crosswordGame===p&&page==='quiz'&&minigameView==='crossword')render();
 }
 
@@ -195,14 +279,29 @@ async function modernCheckCrossword(){
  if(!entry||p.completed||modernCrosswordEntryDone(p,i))return;
  const input=$('modernCrosswordAnswer');
  if(input?.value)p.currentAnswer=modernCrosswordRomajiInput(input.value,true);
- if(!modernCrosswordAnswerMatches(p.currentAnswer,entry)){
-  p.message='Belum tepat. Periksa lagi bacaannya.';
-  render();$('modernCrosswordAnswer')?.focus();return;
+ const answer=modernCrosswordRomajiInput(p.currentAnswer,true);
+ if(Array.from(answer).length>entry.cells.length){
+  modernCrosswordRejectAnswer(p,entry,`Terlalu banyak huruf. Maksimal ${entry.cells.length} kana.`);
+  input?.focus();return;
  }
- p.solvedEntries[i]=true;p.currentAnswer='';p.message='Benar!';
+ if(Array.from(answer).length!==entry.cells.length||!modernCrosswordAnswerMatches(answer,entry)){
+  modernCrosswordRejectAnswer(p,entry,'Belum tepat. Periksa lagi bacaannya.');
+  input?.focus();return;
+ }
+ p.solvedEntries[i]=true;p.currentAnswer='';p.currentAnswerStatus='';p.message='';
+ crosswordCorrectFlash={puzzle:p,entryIndex:i};
+ clearTimeout(crosswordCorrectFlashTimer);
+ crosswordCorrectFlashTimer=setTimeout(()=>{
+  crosswordCorrectFlash=null;
+  document.querySelectorAll('.tts-grid .answer-correct').forEach(cell=>cell.classList.remove('answer-correct'));
+ },1100);
  modernCrosswordSpeak(entry.answer);
  modernCrosswordNextEntry(p);
  p.completed=p.entries.every((e,n)=>modernCrosswordEntryDone(p,n));
+ if(p.completed){
+  modernPauseCrossword(p);
+  p.leaderboardStatus=p.leaderboardEligible?'Menyimpan rekor…':'Sesi lama tanpa catatan waktu aktif; tidak masuk ranking.';
+ }
  modernSaveCrossword(p);
  render();
  if(p.completed)await modernLogCrossword(p);
@@ -227,6 +326,7 @@ document.head.insertAdjacentHTML('beforeend',`<style>
 .tts-clue div{flex:1;min-width:0}.tts-clue b{display:block;font-size:24px}.tts-clue small{color:var(--muted);font-size:16px}
 .tts-input{background:color-mix(in srgb,var(--card) 82%,var(--soft) 18%);margin:0 0 12px;padding:8px;border:1px solid var(--line);border-top:0;border-radius:0 0 14px 14px}
 .tts-input input{flex:1;min-width:0;height:64px;margin:0;text-align:center;font-size:22px;background:color-mix(in srgb,var(--box,var(--card)) 82%,var(--soft) 18%);color:var(--ink);border:1px solid var(--line);border-radius:12px}
+.tts-input input.answer-wrong{animation:crossword-wrong-flash 900ms ease-out both}
 .tts-hint{width:64px;height:64px;border:0;border-radius:12px;background:color-mix(in srgb,var(--soft) 82%,var(--card) 18%);color:var(--accent);font-size:24px}
 .tts-grid{display:grid;grid-template-columns:repeat(var(--c),minmax(0,1fr));gap:2px;width:min(100%,560px);margin:14px auto;background:color-mix(in srgb,var(--accent) 72%,var(--line) 28%);border:2px solid color-mix(in srgb,var(--accent) 72%,var(--line) 28%);border-radius:14px;overflow:hidden}
 .tts .tts-cell{position:relative;aspect-ratio:1;min-width:0;min-height:0;padding:0;border:0;border-radius:0;background:color-mix(in srgb,var(--card) 82%,var(--soft) 18%);color:var(--ink);display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:min(7.5vw,36px);font-weight:700}
@@ -235,6 +335,16 @@ document.head.insertAdjacentHTML('beforeend',`<style>
 .tts .tts-grid button.tts-cell{background:color-mix(in srgb,var(--card) 82%,var(--soft) 18%);color:var(--ink);box-shadow:none}
 .tts .tts-grid button.tts-cell.on{background:color-mix(in srgb,var(--soft) 82%,var(--card) 18%)}
 .tts .tts-grid button.tts-cell.cur{box-shadow:inset 0 0 0 2px var(--accent)}
+.tts .tts-grid button.tts-cell.answer-wrong{border-radius:3px;animation:crossword-wrong-flash 900ms ease-out both}
+.tts .tts-grid button.tts-cell.answer-correct{border-radius:3px;animation:crossword-correct-flash 1100ms ease-out both}
+@keyframes crossword-wrong-flash{
+ 0%,35%{border-color:var(--red);box-shadow:inset 0 0 0 2px var(--red),0 0 12px color-mix(in srgb,var(--red) 80%,transparent),inset 0 0 12px color-mix(in srgb,var(--red) 45%,transparent)}
+ 100%{border-color:transparent;box-shadow:none}
+}
+@keyframes crossword-correct-flash{
+ 0%,45%{border-color:var(--green);box-shadow:inset 0 0 0 2px var(--green),0 0 14px color-mix(in srgb,var(--green) 82%,transparent),inset 0 0 14px color-mix(in srgb,var(--green) 45%,transparent)}
+ 100%{border-color:transparent;box-shadow:none}
+}
 .tts-cell.void{background:color-mix(in srgb,var(--card) 45%,var(--soft) 55%)}
 .tts .tts-q{flex:1;width:100%;border:0;border-radius:0;background:color-mix(in srgb,var(--card) 82%,var(--soft) 18%);color:var(--ink);padding:1px;font-size:clamp(8px,2.7vw,13px);line-height:1;overflow:hidden;overflow-wrap:anywhere}
 .tts .tts-q+.tts-q{border-top:1px solid color-mix(in srgb,var(--line) 55%,var(--accent) 45%)}
@@ -242,8 +352,18 @@ document.head.insertAdjacentHTML('beforeend',`<style>
 .tts .tts-grid button.tts-q{background:color-mix(in srgb,var(--card) 82%,var(--soft) 18%);color:var(--ink);border:0;border-radius:0;box-shadow:none}
 .tts .tts-grid button.tts-q.on{background:color-mix(in srgb,var(--accent) 72%,var(--card) 28%);color:var(--ink)}
 .tts .tts-grid button.tts-q.done{color:var(--muted)}
-.tts-ar{position:absolute;color:var(--accent);font-size:12px;line-height:1;pointer-events:none;font-style:normal;z-index:1}
-.tts-ar.a0{left:1px;top:42%}.tts-ar.a1{left:14%;top:2px}.tts-ar.a2{left:56%;top:2px}.tts-ar.a3{left:1px;top:62%}
+.tts.crossword-play{max-width:760px;padding:10px clamp(8px,2vw,16px) 18px;border:1px solid color-mix(in srgb,var(--accent) 24%,var(--line));background:color-mix(in srgb,var(--card) 96%,var(--accent) 4%);box-shadow:0 12px 30px color-mix(in srgb,var(--accent) 10%,transparent)}
+.tts.crossword-play .tts-top{padding:8px 6px}
+.tts.crossword-play .tts-clue{margin:8px 0 0;border-color:color-mix(in srgb,var(--accent) 24%,var(--line));background:color-mix(in srgb,var(--card) 88%,var(--soft) 12%)}
+.tts.crossword-play .tts-input{margin:0;padding:8px 0 4px;border:0;background:transparent}
+.tts.crossword-play .tts-grid{margin:10px auto 0;box-shadow:0 6px 20px color-mix(in srgb,var(--accent) 10%,transparent)}
+.tts.crossword-play .tts-grid button.tts-cell.on{background:color-mix(in srgb,var(--accent) 14%,var(--card));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 52%,var(--line))}
+.tts.crossword-play .tts-grid button.tts-cell.on.cur{box-shadow:inset 0 0 0 2px var(--accent),0 0 8px color-mix(in srgb,var(--accent) 35%,transparent)}
+.tts.crossword-play .tts-grid .tts-cell.void{background:#070910}
+.tts.crossword-play .tts-grid button.tts-cell.solved{color:color-mix(in srgb,var(--green) 82%,var(--ink) 18%)}
+.tts.crossword-play .tts-grid button.tts-q{padding:2px 3px;border-radius:5px;font-weight:650}
+.tts.crossword-play .tts-grid button.tts-q.on{background:color-mix(in srgb,var(--accent) 22%,var(--card));color:var(--ink)}
+.tts-arrow{position:absolute;display:grid;place-items:center;width:12px;height:12px;color:var(--accent);font-size:11px;font-weight:800;line-height:1;text-shadow:0 0 4px color-mix(in srgb,var(--accent) 38%,transparent);pointer-events:none;z-index:2}
 </style>`);
 
 /* ---------- Penyusun grid penuh dengan kotak petunjuk ---------- */
@@ -252,6 +372,7 @@ function modernCrosswordFill(words,rows,cols){
  const grid=make(()=>''),used=make(()=>({})),clues=make(()=>[]),stop=make(()=>false);
  const inside=(r,c)=>r>=0&&c>=0&&r<rows&&c<cols;
  const entries=[];
+ let crossings=0;
  for(const word of words){
   const length=word.answer.length;
   let best=null;
@@ -267,12 +388,14 @@ function modernCrosswordFill(words,rows,cols){
      if(clues[y][x].length||stop[y][x]||used[y][x][direction]||(grid[y][x]&&grid[y][x]!==word.answer[i]))ok=false;
      else if(grid[y][x])cross++;
     }
-    if(!ok||cross===length)continue;
+    if(!ok||cross===length||(entries.length>0&&cross===0))continue;
     const spots=direction==='across'?[[r,c-1,0],[r-1,c,1]]:[[r-1,c,2],[r,c-1,3]];
     for(const [y,x,arrow] of spots){
      if(!inside(y,x)||grid[y][x]||clues[y][x].length>1)continue;
-     const score=cross*10+(clues[y][x].length?3:0)+(arrow%2?0:2)+Math.random();
-     if(!best||score>best.score)best={score,direction,r,c,dr,dc,y,x,arrow,ends};
+     const centerDistance=Math.abs(r+dr*(length-1)/2-(rows-1)/2)+Math.abs(c+dc*(length-1)/2-(cols-1)/2);
+     const addedCells=length-cross+(clues[y][x].length?0:1);
+     const score=addedCells*100+cross*10+(arrow%2?0:2)+(entries.length===0?-centerDistance:0)+Math.random();
+     if(!best||score>best.score)best={score,direction,r,c,dr,dc,y,x,arrow,ends,cross};
     }
    }
   }
@@ -286,23 +409,59 @@ function modernCrosswordFill(words,rows,cols){
    cells.push({row,col});
   }
   ends.forEach(([row,col])=>{stop[row][col]=true});
+  crossings+=best.cross;
   clues[y][x].push({index:entries.length,arrow});
   entries.push({...word,direction,row:r,col:c,cells,number:entries.length+1});
  }
  const filled=grid.reduce((n,row,r)=>n+row.filter((v,c)=>v||clues[r][c].length).length,0);
- return {grid,clues,entries,filled};
+ return {grid,clues,entries,filled,crossings};
 }
 
-function modernCreateCrossword(level=crosswordSettings.level,sizeKey=crosswordSettings.size){
+function modernCrosswordYieldToUi(){
+ return new Promise(resolve=>{
+  if(typeof requestAnimationFrame==='function')requestAnimationFrame(()=>resolve());
+  else setTimeout(resolve,0);
+ });
+}
+
+async function modernCreateCrossword(level=crosswordSettings.level,sizeKey=crosswordSettings.size,onProgress=()=>{},isCancelled=()=>false){
  const size=CROSSWORD_SIZES[sizeKey]||CROSSWORD_SIZES.medium;
  const rows=Math.max(size.rows,size.cols),cols=Math.min(size.rows,size.cols); // potret
  const bank=modernCrosswordWordBank(level,sizeKey,true,true).filter(w=>w.answer.length<cols);
+ let attemptLimit={small:600,medium:300,large:180,full:100}[sizeKey]||300;
+ const estimatedAttempts=sizeKey==='small'?1200:attemptLimit;
+ const maxVoidCells=Math.max(3,Math.ceil(rows*cols*.05));
  let best=null;
- for(let attempt=0;attempt<40;attempt++){
-  const result=modernCrosswordFill(shuffle([...bank]).slice(0,280),rows,cols);
-  if(!best||result.entries.length>best.entries.length||
-   (result.entries.length===best.entries.length&&result.filled>best.filled))best=result;
+ let lastProgress=0;
+ for(let attempt=0;attempt<attemptLimit;attempt++){
+  const candidates=shuffle([...bank]).slice(0,280).sort((a,b)=>b.answer.length-a.answer.length);
+  const result=modernCrosswordFill(candidates,rows,cols);
+  if(!best){best=result;continue}
+  const resultWithinTarget=rows*cols-result.filled<=maxVoidCells;
+  const bestWithinTarget=best&&rows*cols-best.filled<=maxVoidCells;
+  const betterTarget=resultWithinTarget&&!bestWithinTarget;
+  const sameTarget=resultWithinTarget===bestWithinTarget;
+  const betterTargetLayout=resultWithinTarget&&sameTarget&&(
+   result.entries.length>best.entries.length||
+   (result.entries.length===best.entries.length&&result.filled>best.filled)||
+   (result.entries.length===best.entries.length&&result.filled===best.filled&&result.crossings>best.crossings)
+  );
+  const betterFallback=!resultWithinTarget&&!bestWithinTarget&&(
+   result.filled>best.filled||
+   (result.filled===best.filled&&result.entries.length>best.entries.length)||
+   (result.filled===best.filled&&result.entries.length===best.entries.length&&result.crossings>best.crossings)
+  );
+  if(betterTarget||betterTargetLayout||betterFallback)best=result;
+  if(sizeKey==='small'&&attempt===attemptLimit-1&&rows*cols-best.filled>maxVoidCells)attemptLimit+=600;
+  if((attempt+1)%8===0){
+   const progress=Math.min(90,Math.floor((attempt+1)/estimatedAttempts*90));
+   if(progress>=lastProgress+5){lastProgress=progress;onProgress(progress)}
+   await modernCrosswordYieldToUi();
+   if(isCancelled())return null;
+  }
  }
+ if(isCancelled())return null;
+ onProgress(90);
  if(!best||best.entries.length<3)return null;
  const givenIndex=Math.floor(Math.random()*best.entries.length);
  const givenEntries=best.entries.map((entry,index)=>index===givenIndex);
@@ -310,10 +469,58 @@ function modernCreateCrossword(level=crosswordSettings.level,sizeKey=crosswordSe
  return {
   id:`${Date.now()}-${Math.random().toString(36).slice(2,8)}`,
   level,sizeKey,rows,cols,grid:best.grid,clueCells:best.clues,entries:best.entries,givenEntries,
-  numbers:{},layoutVersion:3,mixedLevels:false,activeEntry:activeEntry<0?givenIndex:activeEntry,currentAnswer:'',
+  numbers:{},layoutVersion:3,mixedLevels:false,activeEntry:activeEntry<0?givenIndex:activeEntry,currentAnswer:'',currentAnswerStatus:'',
   solvedEntries:best.entries.map(()=>false),skippedEntries:best.entries.map(()=>false),
-  createdAt:Date.now(),completed:false,activityLogged:false,message:'Satu kata awal sudah diisi sebagai pembuka.'
+  createdAt:Date.now(),completed:false,activityLogged:false,leaderboardLogged:false,leaderboardEligible:true,leaderboardEligible:true,
+  elapsedMs:0,activeSince:null,message:'Satu kata awal sudah diisi sebagai pembuka.'
  };
+}
+
+async function modernCreateWowPuzzle(level,onProgress=()=>{},isCancelled=()=>false){
+ const puzzle=await modernCreateCrossword(level,'small',onProgress,isCancelled);
+ if(isCancelled())return null;
+ if(!puzzle)return null;
+ let compactLayout=null;
+ for(const targetCount of [5,4,3]){
+  for(let start=0;start<=puzzle.entries.length-targetCount;start++){
+   const words=puzzle.entries.slice(start,start+targetCount);
+   const maximumCounts=new Map();
+   for(const entry of words){
+    const counts=new Map();
+    for(const letter of Array.from(entry.answer))counts.set(letter,(counts.get(letter)||0)+1);
+    for(const [letter,count] of counts)maximumCounts.set(letter,Math.max(maximumCounts.get(letter)||0,count));
+   }
+   const wheelSize=[...maximumCounts.values()].reduce((total,count)=>total+count,0);
+   if(wheelSize>16)continue;
+   const layout=modernCrosswordFill(words,puzzle.rows,puzzle.cols);
+   if(layout.entries.length<3)continue;
+   if(!compactLayout||layout.entries.length>compactLayout.entries.length)compactLayout=layout;
+   if(layout.entries.length===targetCount)break;
+  }
+  if(compactLayout?.entries.length===targetCount)break;
+ }
+ if(!compactLayout)return null;
+ onProgress(94);
+ if(isCancelled())return null;
+ puzzle.grid=compactLayout.grid;
+ puzzle.clueCells=compactLayout.clues;
+ puzzle.entries=compactLayout.entries;
+ puzzle.givenEntries=puzzle.entries.map(()=>false);
+ puzzle.solvedEntries=puzzle.entries.map(()=>false);
+ puzzle.skippedEntries=puzzle.entries.map(()=>false);
+ puzzle.activeEntry=0;
+ puzzle.currentAnswer='';
+ puzzle.currentAnswerStatus='';
+ puzzle.completed=false;
+ puzzle.activityLogged=false;
+ puzzle.leaderboardLogged=false;
+ puzzle.elapsedMs=0;
+ puzzle.activeSince=null;
+ puzzle.message='';
+ await modernTranslateCrosswordEntries(puzzle);
+ if(isCancelled())return null;
+ onProgress(100);
+ return puzzle;
 }
 
 async function modernTranslateCrosswordEntries(puzzle){
@@ -347,7 +554,13 @@ function modernValidSavedCrossword(p){
 }
 
 /* ---------- Tampilan ---------- */
+function modernCrosswordLoadingPage(){
+ const progress=Math.max(0,Math.min(100,crosswordGenerationProgress));
+ return `<section class="panel minigame-loading-page" role="status" aria-live="polite" aria-busy="true"><span class="minigame-loading-spinner" aria-hidden="true"></span><h2>Menyiapkan teka-teki silang…</h2><p class="muted">${esc(crosswordGenerationMessage)}</p><div class="minigame-loading-track" aria-label="Progres ${progress}%"><span style="width:${progress}%"></span></div><p class="muted small">${progress}%</p><button class="ghost" data-crossword-cancel>Batalkan dan kembali ke opsi</button></section>`;
+}
+
 function modernCrosswordPage(){
+ if(crosswordGenerationPending)return modernCrosswordLoadingPage();
  if(!crosswordGame)return modernCrosswordSetupPage();
  const p=crosswordGame,targetLanguage=window.PanyaI18n?.getLanguage()||'id';
  if(p.translationLanguage!==targetLanguage&&p.entries.some(entry=>entry.builtin&&entry.sourceClue)){
@@ -371,31 +584,57 @@ function modernCrosswordPage(){
  const shown=new Set();
  p.entries.forEach((e,i)=>{if(modernCrosswordEntryDone(p,i))e.cells.forEach(c=>shown.add(`${c.row},${c.col}`))});
  const selected=new Set(p.completed?[]:active.cells.map(c=>`${c.row},${c.col}`));
+ const draft=Array.from(modernCrosswordRomajiInput(p.currentAnswer||'',true));
  const firstEmpty=[...selected].find(key=>!shown.has(key));
- const arrows=['▶','↳','▼','↴'];
+ const arrowGlyphs=['→','→','↓','↓'];
+ const arrowsByCell=new Map();
+ p.clueCells.forEach(row=>row.forEach(list=>list.forEach(({index,arrow},slot)=>{
+  const start=p.entries[index]?.cells?.[0];
+  if(!start)return;
+  const key=`${start.row},${start.col}`;
+  const marks=arrowsByCell.get(key)||[];
+  marks.push({arrow,slot,total:list.length});
+  arrowsByCell.set(key,marks);
+ })));
  const cells=p.grid.map((row,r)=>row.map((letter,c)=>{
   const key=`${r},${c}`;
   if(p.clueCells[r][c].length)return `<div class="tts-cell">${p.clueCells[r][c].map(({index})=>{
-   const state=modernCrosswordEntryDone(p,index)?'done':index===p.activeEntry?'on':'';
-   return `<button type="button" class="tts-q ${state}" data-modern-crossword-entry="${index}" ${state==='done'?'disabled':''}>${esc(p.entries[index].clue)}</button>`;
+   const entry=p.entries[index],state=modernCrosswordEntryDone(p,index)?'done':index===p.activeEntry?'on':'';
+   const directionLabel=entry.direction==='across'?'Mendatar':'Menurun';
+   return `<button type="button" class="tts-q ${state}" data-modern-crossword-entry="${index}" aria-label="${directionLabel}: ${esc(entry.clue)}" ${state==='done'?'disabled':''}>${esc(entry.clue)}</button>`;
   }).join('')}</div>`;
   if(!letter)return '<div class="tts-cell void"></div>';
-  // Panah digambar di kotak huruf pertama, dekat petunjuknya.
-  const marks=p.clueCells.flatMap((line,y)=>line.flatMap((list,x)=>list.filter(({index})=>{
-   const e=p.entries[index];return e.row===r&&e.col===c;
-  }))).map(({arrow})=>`<i class="tts-ar a${arrow}">${arrows[arrow]}</i>`).join('');
-  return `<button type="button" class="tts-cell${selected.has(key)?' on':''}${key===firstEmpty?' cur':''}" data-modern-crossword-cell="${key}">${marks}${shown.has(key)?esc(letter):''}</button>`;
+  const draftIndex=active.cells.findIndex(cell=>cell.row===r&&cell.col===c);
+  const visibleLetter=shown.has(key)?letter:draftIndex>=0?(draft[draftIndex]||''):'';
+  const flashEntry=crosswordCorrectFlash?.puzzle===p?p.entries[crosswordCorrectFlash.entryIndex]:null;
+  const flashing=flashEntry?.cells.some(cell=>cell.row===r&&cell.col===c);
+  const answerState=flashing?' answer-correct':selected.has(key)&&p.currentAnswerStatus==='wrong'?' answer-wrong':'';
+  const solved=p.entries.some((entry,index)=>modernCrosswordEntryDone(p,index)&&entry.cells.some(cell=>cell.row===r&&cell.col===c));
+  const arrows=(arrowsByCell.get(key)||[]).map(mark=>{
+   let position;
+   if(mark.arrow===1||mark.arrow===2){
+    const sameSide=(arrowsByCell.get(key)||[]).filter(item=>item.arrow===1||item.arrow===2);
+    const x=sameSide.length>1?(sameSide.indexOf(mark)===0?24:74):50;
+    position=`top:3%;left:${x}%;transform:translateX(-50%)`;
+   }else{
+    const y=mark.total>1?(mark.slot?75:25):50;
+    position=`left:3%;top:${y}%;transform:translateY(-50%)`;
+   }
+   return `<span class="tts-arrow" style="${position}" aria-hidden="true">${arrowGlyphs[mark.arrow]||'→'}</span>`;
+  }).join('');
+  return `<button type="button" class="tts-cell${selected.has(key)?' on':''}${key===firstEmpty?' cur':''}${solved?' solved':''}${answerState}" data-modern-crossword-cell="${key}">${arrows}<span data-crossword-draft="${key}">${esc(visibleLetter)}</span></button>`;
  }).join('')).join('');
  return `<div class="tts panel crossword-play">
-  <div class="tts-top"><button class="tts-icon" data-crossword-back aria-label="Kembali">←</button>
+  <div class="tts-top"><button class="tts-icon crossword-back" data-crossword-back aria-label="Kembali ke opsi teka-teki silang">← Opsi Silang</button>
    <div class="tts-bar"><i style="width:${done/p.entries.length*100}%"></i></div>
-   <span>${done}/${p.entries.length}</span><button class="tts-icon" data-crossword-back aria-label="Daftar puzzle">▦</button></div>
+   <span>${done}/${p.entries.length}</span></div>
   ${p.completed?`<div class="tts-clue"><div><b>🎉 Puzzle selesai!</b></div></div>
-   <div class="actions"><button data-crossword-new>Mulai puzzle baru</button>${p.activityLogged?'':'<button data-crossword-retry-log>Coba simpan ke Profil</button>'}</div>`:
+   ${p.leaderboardStatus?`<p class="muted small" role="status">${esc(p.leaderboardStatus)}</p>`:''}
+   <div class="actions"><button data-crossword-new>Mulai puzzle baru</button><button class="secondary" data-game-ranking="crossword" data-game-variant="${esc(`${p.level} · ${CROSSWORD_SIZES[p.sizeKey]?.label||'Sedang'}`)}" ${p.leaderboardStatus==='Menyimpan rekor…'?'disabled':''}>🏆 Lihat ranking</button>${!p.activityLogged||!p.leaderboardLogged?'<button class="secondary" data-crossword-retry-log>Coba simpan hasil</button>':''}</div>`:
   `<div class="tts-clue"><button class="tts-icon" data-tts-nav="-1" aria-label="Sebelumnya">‹</button>
-    <div><b>${esc(active.clue)}</b><small>${active.direction==='across'?'→':'↓'} ${active.answer.length} kana</small></div>
+    <div><b>${esc(active.clue)}</b><small>${active.direction==='across'?'→':'↓'} ${active.answer.length} kana · ${active.cells.length} kotak</small></div>
     <button class="tts-icon" data-tts-nav="1" aria-label="Berikutnya">›</button></div>
-   <div class="tts-input"><input id="modernCrosswordAnswer" value="${esc(p.currentAnswer||'')}" placeholder="Romaji atau kana" autocomplete="off" autocapitalize="off" spellcheck="false">
+   <div class="tts-input"><input id="modernCrosswordAnswer" class="${p.currentAnswerStatus==='wrong'?'answer-wrong':''}" value="${esc(p.currentAnswer||'')}" placeholder="Romaji atau kana" autocomplete="off" autocapitalize="off" spellcheck="false">
     <button class="tts-hint" id="modernCrosswordHint" aria-label="Petunjuk">💡</button></div>`}
   <p class="muted small" role="status">${esc(p.message||'')}</p>
   <div class="tts-grid" style="--c:${p.cols}">${cells}</div>
@@ -405,11 +644,34 @@ function modernCrosswordPage(){
 // Jawaban yang sudah benar langsung diterima (tanpa tombol Periksa).
 function modernCrosswordUpdateAnswerInput(input,finalize=false){
  if(!crosswordGame)return;
+ clearTimeout(crosswordWrongFlashTimer);crosswordWrongFlashTimer=null;
+ const pendingRomaji=modernCrosswordHasPendingRomaji(input.value);
  const value=modernCrosswordRomajiInput(input.value,finalize);
  if(value!==input.value)input.value=value;
  crosswordGame.currentAnswer=value;
- modernSaveCrossword(crosswordGame);
  const entry=crosswordGame.entries[crosswordGame.activeEntry];
+ const draft=Array.from(modernCrosswordRomajiInput(value,true));
+ if(entry&&draft.length>entry.answer.length&&!pendingRomaji){
+  modernCrosswordRejectAnswer(crosswordGame,entry,`Terlalu banyak huruf. Maksimal ${entry.answer.length} kana.`);
+  return;
+ }
+ if(entry&&draft.length===entry.answer.length&&!pendingRomaji&&!modernCrosswordAnswerMatches(value,entry)){
+  modernCrosswordRejectAnswer(crosswordGame,entry,'Belum tepat. Periksa lagi bacaannya.');
+  return;
+ }
+ crosswordGame.currentAnswerStatus='';crosswordGame.message='';
+ input.classList.remove('answer-wrong');
+ const status=document.querySelector('.crossword-play [role="status"]');
+ if(status)status.textContent=crosswordGame.message||'';
+ document.querySelectorAll('.tts-grid .answer-wrong').forEach(cell=>cell.classList.remove('answer-wrong'));
+ entry?.cells.forEach((cell,index)=>{
+  const key=`${cell.row},${cell.col}`;
+  const target=document.querySelector(`[data-crossword-draft="${key}"]`);
+  if(!target)return;
+  const solved=crosswordGame.entries.some((other,i)=>modernCrosswordEntryDone(crosswordGame,i)&&other.cells.some(otherCell=>otherCell.row===cell.row&&otherCell.col===cell.col));
+  target.textContent=solved?crosswordGame.grid[cell.row][cell.col]:(draft[index]||'');
+ });
+ modernSaveCrossword(crosswordGame);
  if(!finalize&&entry&&modernCrosswordAnswerMatches(modernCrosswordRomajiInput(value,true),entry)){
   modernCheckCrossword().then(()=>$('modernCrosswordAnswer')?.focus());
  }
@@ -423,7 +685,7 @@ document.addEventListener('click',event=>{
   const index=(p.activeEntry+step*i+total*i)%total;
   if(!modernCrosswordEntryDone(p,index)){p.activeEntry=index;break}
  }
- p.currentAnswer='';p.message='';
+ p.currentAnswer='';p.currentAnswerStatus='';p.message='';
  render();
 });
 
@@ -435,27 +697,62 @@ function modernBindCrossword(){
  const speak=document.querySelector('[data-crossword-speak]');
  if(speak)speak.onchange=()=>{crosswordSettings.speak=speak.checked;settings()};
  each('[data-crossword-new]',button=>{
-  if(crosswordTranslationPending)return;
-  const puzzle=modernCreateCrossword(crosswordSettings.level,crosswordSettings.size);
-  if(!puzzle){crosswordError='Belum berhasil membuat puzzle. Coba ukuran atau level lain.';render();return}
-  const request=++crosswordTranslationRequest;
-  crosswordTranslationPending=true;
+  if(crosswordTranslationPending||crosswordGenerationPending)return;
+  const request=++crosswordGenerationRequest;
+  crosswordGenerationPending=true;
+  crosswordGenerationProgress=0;
+  crosswordGenerationMessage='Menyusun papan teka-teki silang…';
   crosswordError='';
-  button.disabled=true;
-  button.textContent='Menerjemahkan petunjuk…';
-  document.querySelectorAll('[data-crossword-level],[data-crossword-size],[data-crossword-speak]').forEach(control=>control.disabled=true);
-  modernTranslateCrosswordEntries(puzzle).then(()=>{
-   if(request!==crosswordTranslationRequest)return;
+  render();
+  (async()=>{
+   const puzzle=await modernCreateCrossword(
+    crosswordSettings.level,
+    crosswordSettings.size,
+    progress=>{
+     if(request!==crosswordGenerationRequest)return;
+     crosswordGenerationProgress=progress;
+     if(progress>=90)crosswordGenerationMessage='Menyiapkan petunjuk…';
+     render();
+    },
+    ()=>request!==crosswordGenerationRequest
+   );
+   if(request!==crosswordGenerationRequest)return;
+   if(!puzzle){
+    crosswordError='Belum berhasil membuat puzzle. Coba ukuran atau level lain.';
+    if(crosswordGame)crosswordGame.message=crosswordError;
+    return;
+   }
+   crosswordGenerationProgress=95;
+   crosswordGenerationMessage='Menerjemahkan petunjuk…';
+   render();
+   await modernTranslateCrosswordEntries(puzzle);
+   if(request!==crosswordGenerationRequest)return;
+   puzzle.activeSince=Date.now();
    crosswordGame=puzzle;
    modernSaveCrossword(puzzle);
-  }).catch(error=>{
+  })().catch(error=>{
    console.error('Unable to prepare crossword clues',error);
-   if(request===crosswordTranslationRequest)crosswordError='Petunjuk tidak dapat disiapkan. Coba buat puzzle lagi.';
+   if(request===crosswordGenerationRequest){
+    crosswordError='Petunjuk tidak dapat disiapkan. Coba buat puzzle lagi.';
+    if(crosswordGame)crosswordGame.message=crosswordError;
+   }
   }).finally(()=>{
-   if(request!==crosswordTranslationRequest)return;
-   crosswordTranslationPending=false;
+   if(request!==crosswordGenerationRequest)return;
+   crosswordGenerationPending=false;
+   crosswordGenerationProgress=0;
+   crosswordGenerationMessage='Menyusun papan teka-teki silang…';
    render();
   });
+ });
+ each('[data-crossword-cancel]',()=>{
+  crosswordGenerationRequest++;
+  crosswordTranslationRequest++;
+  crosswordGenerationPending=false;
+  crosswordTranslationPending=false;
+  crosswordGenerationProgress=0;
+  crosswordError='';
+  crosswordGame=null;
+  render();
  });
  each('[data-crossword-resume]',b=>{
   crosswordGame=modernReadSavedCrosswords().find(p=>p.id===b.dataset.crosswordResume)||null;
@@ -466,7 +763,10 @@ function modernBindCrossword(){
    puzzle.message='Menerjemahkan petunjuk…';
    render();
    modernTranslateCrosswordEntries(puzzle).then(()=>{
-    if(request===crosswordTranslationRequest)modernSaveCrossword(puzzle);
+    if(request===crosswordTranslationRequest){
+     puzzle.activeSince=Date.now();
+     modernSaveCrossword(puzzle);
+    }
    }).catch(error=>{
     console.warn('Unable to translate saved crossword clues',error);
     if(request===crosswordTranslationRequest)puzzle.message='Petunjuk gagal diterjemahkan. Periksa koneksi internet.';
@@ -477,6 +777,7 @@ function modernBindCrossword(){
    });
    return;
   }
+  if(puzzle)puzzle.activeSince=Date.now();
   render();
  });
  each('[data-crossword-delete]',b=>{
@@ -484,7 +785,7 @@ function modernBindCrossword(){
   render();
  });
  const pick=index=>{
-  crosswordGame.activeEntry=index;crosswordGame.currentAnswer='';crosswordGame.message='';
+  crosswordGame.activeEntry=index;crosswordGame.currentAnswer='';crosswordGame.currentAnswerStatus='';crosswordGame.message='';
   render();$('modernCrosswordAnswer')?.focus();
  };
  each('[data-modern-crossword-entry]',b=>pick(Number(b.dataset.modernCrosswordEntry)));
@@ -499,11 +800,17 @@ function modernBindCrossword(){
   answer.oncompositionstart=()=>{composing=true};
   answer.oncompositionend=()=>{composing=false;modernCrosswordUpdateAnswerInput(answer)};
   answer.oninput=event=>{if(!composing&&!event.isComposing)modernCrosswordUpdateAnswerInput(answer)};
-  answer.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();modernCheckCrossword()}};
+  answer.onkeydown=event=>{
+   if(event.key!=='Enter'||composing||event.isComposing||event.keyCode===229)return;
+   event.preventDefault();event.stopPropagation();modernCheckCrossword();
+  };
  }
  if($('modernCrosswordHint'))$('modernCrosswordHint').onclick=modernHintCrossword;
  each('[data-crossword-back]',()=>{
-  if(crosswordGame&&!crosswordGame.completed)modernSaveCrossword(crosswordGame);
+  if(crosswordGame&&!crosswordGame.completed){
+   modernPauseCrossword(crosswordGame);
+   modernSaveCrossword(crosswordGame);
+  }
   crosswordGame=null;minigameView='crossword';render();
  });
  each('[data-crossword-retry-log]',()=>modernLogCrossword(crosswordGame));
@@ -513,10 +820,17 @@ window.PanyaMiniGames=window.PanyaMiniGames||{};
 window.PanyaMiniGames.crossword={
  page:modernCrosswordPage,
  bind:modernBindCrossword,
+ createWowPuzzle:modernCreateWowPuzzle,
  beforeExit:()=>{
+  crosswordGenerationRequest++;
   crosswordTranslationRequest++;
+  crosswordGenerationPending=false;
   crosswordTranslationPending=false;
-  if(crosswordGame&&!crosswordGame.completed)modernSaveCrossword(crosswordGame);
+  crosswordGenerationProgress=0;
+  if(crosswordGame&&!crosswordGame.completed){
+   modernPauseCrossword(crosswordGame);
+   modernSaveCrossword(crosswordGame);
+  }
  }
 };
 })();

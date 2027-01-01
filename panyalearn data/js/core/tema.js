@@ -11,7 +11,7 @@ function setPanyalearnTheme(name){
  // Muat tema.css sendiri, jadi tidak perlu baris <link> di index.html.
  const link=document.createElement('link');
  link.rel='stylesheet';
- link.href='panyalearn%20data/tema.css?v=10';
+ link.href='panyalearn%20data/tema.css?v=14';
  document.head.appendChild(link);
  let saved='malam';
  try{saved=localStorage.getItem('tema')||saved}catch(e){}

@@ -10,41 +10,29 @@ function reviewFlashActivePackageSummary(){
 }
 
 function homePage(){
- let completed=data.progress.filter(x=>x.status==='completed').length;
- const reviewsUnavailable=failedTables.has('review_history')||failedTables.has('flashcards');
- const reviewStats=reviewsUnavailable?null:reviewFlashActivePackageSummary();
- const positive=reviewStats?reviewStats.counts.good+reviewStats.counts.easy:0;
- const negative=reviewStats?reviewStats.counts.again+reviewStats.counts.hard:0;
- const reviewed=positive+negative;
- const total=reviewStats?.total||0;
- const reviewMarkup=reviewsUnavailable
-  ?'<span class="muted small">Data Review Flash belum tersedia</span>'
-  :!reviewStats.hasActiveSet?'<span class="muted small">Belum ada 100 kartu aktif</span>'
-  :total?`<div class="progress" role="img" aria-label="Ingat ${reviewStats.counts.good}, Mudah ${reviewStats.counts.easy}, Sulit ${reviewStats.counts.hard}, Ulangi ${reviewStats.counts.again}, dari ${total} kartu" style="display:flex;overflow:hidden">
-    <span aria-hidden="true" style="flex:none;width:${positive/total*100}%;background:var(--accent);border-radius:20px 0 0 20px"></span>
-    <span aria-hidden="true" style="flex:none;width:${negative/total*100}%;background:var(--red);border-radius:0 20px 20px 0"></span>
-   </div>
-   <span class="small" style="display:block"><span style="color:var(--accent)">Ingat ${reviewStats.counts.good} · Mudah ${reviewStats.counts.easy}</span> · <span style="color:var(--red)">Sulit ${reviewStats.counts.hard} · Ulangi ${reviewStats.counts.again}</span></span>`
-  :'<span class="muted small">Kartu aktif tidak ditemukan</span>';
+ const streak=currentStreak();
+ const longest=data.streak?.longest_streak||0;
  return `<div class="panel">
+ <section class="streak-overview" aria-label="Ringkasan streak">
+  <div class="streak-overview-top">
+   <div><span class="muted small">Streak belajar</span><strong class="streak-current">🔥 <span>${streak} hari</span></strong></div>
+   <div class="streak-record"><span class="muted small">Rekor terpanjang</span><b>${longest} hari</b></div>
+   <button class="secondary streak-calendar-button" type="button" data-open-streak-calendar>🗓️ Lihat kalender</button>
+  </div>
+  <div class="streak-week">${streakWeek()}</div>
+  <p class="streak-week-legend muted small">🔥 hari streak · angka = Review Flash per hari</p>
+  ${flashReviewTrendPreview()}
+ </section>
  <h2 class="title">Beranda belajar 🇯🇵</h2>
  <p class="muted">Selamat belajar, ${esc(profile.display_name||user.email)}.</p>
- <div class="stats">
- <div class="stat"><span class="muted small">Selesai</span><b>${completed}</b></div>
- <div class="stat"><span class="muted small">Review Flash</span><b>${reviewsUnavailable?'—':reviewStats.hasActiveSet?`${reviewed}/${total}`:'—'}</b>
-  ${reviewMarkup}
- </div>
- <div class="stat"><span class="muted small">Pelajaran</span><b>${data.lessons.length}</b></div>
- <div class="stat"><span class="muted small">Flashcard</span><b>${data.flashcards.length}</b></div>
- </div>
- ${streakCalendar()}
- <div class="actions">
- <button data-jump="lessons">Lanjutkan pelajaran</button>
- <button class="secondary" data-jump="review">🔁 Review Flash</button>
- </div></div>`;
+ </div>`;
 }
 
 function bindHome(){
+ const calendarButton=document.querySelector('[data-open-streak-calendar]');
+ if(calendarButton)calendarButton.onclick=()=>modal('Kalender streak',streakCalendar());
+ const trendButton=document.querySelector('[data-open-flash-trend]');
+ if(trendButton)trendButton.onclick=()=>modal('Tren Review Flash',flashReviewTrendDetail());
  document.querySelectorAll('[data-jump]').forEach(b=>b.onclick=()=>{
   page=b.dataset.jump;
   if(page==='review'){reviewFolderId=null;reviewMode='due';cardIndex=0;retryIndex=0;rememberIndex=0;allReviewIndex=0;showBack=false;}
